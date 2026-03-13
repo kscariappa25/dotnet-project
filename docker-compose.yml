@@ -1,0 +1,71 @@
+version: '3.8'
+
+services:
+
+  # Local Kafka (Redpanda — lightweight Kafka-compatible)
+  kafka:
+    image: redpandadata/redpanda:latest
+    container_name: local-kafka
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp 1
+      - --memory 512M
+      - --reserve-memory 0M
+      - --node-id 0
+      - --check=false
+      - --kafka-addr PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://localhost:9092
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Create the topic automatically
+  kafka-init:
+    image: redpandadata/redpanda:latest
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: >
+      bash -c "rpk topic create sample-events --brokers kafka:9092 --partitions 3 --replicas 1 && echo 'Topic created'"
+
+  # Producer API
+  producer:
+    build:
+      context: ./ProducerApi
+      dockerfile: Dockerfile
+    container_name: producer-api
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - Kafka__BootstrapServers=kafka:9092
+      - Kafka__Topic=sample-events
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # Consumer API
+  consumer:
+    build:
+      context: ./ConsumerApi
+      dockerfile: Dockerfile
+    container_name: consumer-api
+    ports:
+      - "8081:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - Kafka__BootstrapServers=kafka:9092
+      - Kafka__Topic=sample-events
+      - Kafka__GroupId=consumer-api-group
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully

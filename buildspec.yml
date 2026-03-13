@@ -1,0 +1,52 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: "us-east-1"
+    SOURCE_ACCOUNT_ID: "699300400344"
+    PRODUCER_REPO_NAME: "producer-api"
+    CONSUMER_REPO_NAME: "consumer-api"
+
+phases:
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $SOURCE_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      - IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
+      - echo "Image tag is $IMAGE_TAG"
+      - PRODUCER_URI=$SOURCE_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$PRODUCER_REPO_NAME
+      - CONSUMER_URI=$SOURCE_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$CONSUMER_REPO_NAME
+
+  build:
+    commands:
+      - echo Building Producer API Docker image...
+      - cd ProducerApi
+      - docker build -t $PRODUCER_URI:$IMAGE_TAG .
+      - docker tag $PRODUCER_URI:$IMAGE_TAG $PRODUCER_URI:latest
+      - cd ..
+
+      - echo Building Consumer API Docker image...
+      - cd ConsumerApi
+      - docker build -t $CONSUMER_URI:$IMAGE_TAG .
+      - docker tag $CONSUMER_URI:$IMAGE_TAG $CONSUMER_URI:latest
+      - cd ..
+
+  post_build:
+    commands:
+      - echo Pushing Producer API image...
+      - docker push $PRODUCER_URI:$IMAGE_TAG
+      - docker push $PRODUCER_URI:latest
+
+      - echo Pushing Consumer API image...
+      - docker push $CONSUMER_URI:$IMAGE_TAG
+      - docker push $CONSUMER_URI:latest
+
+      - echo Writing image definitions...
+      - printf '[{"name":"app","imageUri":"%s"}]' $PRODUCER_URI:$IMAGE_TAG > producer-imagedefinitions.json
+      - printf '[{"name":"con-app","imageUri":"%s"}]' $CONSUMER_URI:$IMAGE_TAG > consumer-imagedefinitions.json
+      - echo Build completed successfully
+
+artifacts:
+  files:
+    - producer-imagedefinitions.json
+    - consumer-imagedefinitions.json
